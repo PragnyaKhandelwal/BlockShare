@@ -6,7 +6,7 @@
 Every option can also be given through environment variables (NODE_ID,
 NODE_HOST, NODE_PORT, NODE_UDP_PORT, NODE_HTTP_PORT, NODE_ADVERTISE_HOST,
 NODE_PEERS, NODE_DATA_DIR, CLUSTER_KEY, NODE_LATENCY_MS, NODE_IDLE_TIMEOUT_S,
-NODE_HEADER_TIMEOUT_S, NODE_PAYLOAD_IDLE_TIMEOUT_S).
+NODE_HEADER_TIMEOUT_S, NODE_PAYLOAD_IDLE_TIMEOUT_S, NODE_SHUTDOWN_GRACE_S).
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 import string
 
 from .server import StorageNode
@@ -40,6 +41,8 @@ def main():
     p.add_argument("--latency-ms", type=int, default=int(_env("NODE_LATENCY_MS", "0")),
                    help="artificial per-request delay (network emulation)")
     p.add_argument("--heartbeat", type=float, default=float(_env("NODE_HEARTBEAT_S", "2")))
+    p.add_argument("--shutdown-grace", type=float, default=float(_env("NODE_SHUTDOWN_GRACE_S", "5")),
+                   help="seconds to drain active connections before aborting them (default: 5; 0 aborts immediately)")
     p.add_argument("--idle-timeout", type=float, default=float(_env("NODE_IDLE_TIMEOUT_S", "30")),
                    help="seconds waiting for the first byte of a BSP request (default: 30)")
     p.add_argument("--header-timeout", type=float, default=float(_env("NODE_HEADER_TIMEOUT_S", "10")),
@@ -67,6 +70,7 @@ def main():
                 heartbeat_interval=args.heartbeat, latency_ms=args.latency_ms,
                 idle_timeout=args.idle_timeout, header_timeout=args.header_timeout,
                 payload_idle_timeout=args.payload_idle_timeout,
+                shutdown_grace_s=args.shutdown_grace,
             ))
     else:
         data_dir = args.data_dir if args.data_dir.rstrip("/\\").endswith(args.node_id) else os.path.join(args.data_dir, args.node_id)
@@ -77,12 +81,28 @@ def main():
             heartbeat_interval=args.heartbeat, latency_ms=args.latency_ms,
             idle_timeout=args.idle_timeout, header_timeout=args.header_timeout,
             payload_idle_timeout=args.payload_idle_timeout,
+            shutdown_grace_s=args.shutdown_grace,
         ))
 
     async def run():
-        for n in nodes:
-            await n.start()
-        await asyncio.Event().wait()
+        shutdown = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        installed = []
+        try:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, shutdown.set)
+                    installed.append(sig)
+                except NotImplementedError:  # Windows: asyncio.run still handles Ctrl+C.
+                    pass
+            for n in nodes:
+                await n.start()
+            await shutdown.wait()
+        finally:
+            # Drain cluster nodes together, rather than multiplying the grace period.
+            await asyncio.gather(*(n.stop() for n in nodes))
+            for sig in installed:
+                loop.remove_signal_handler(sig)
 
     try:
         asyncio.run(run())

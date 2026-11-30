@@ -48,6 +48,7 @@ services:
       NODE_IDLE_TIMEOUT_S: "${NODE_IDLE_TIMEOUT_S:-30}"
       NODE_HEADER_TIMEOUT_S: "${NODE_HEADER_TIMEOUT_S:-10}"
       NODE_PAYLOAD_IDLE_TIMEOUT_S: "${NODE_PAYLOAD_IDLE_TIMEOUT_S:-30}"
+      NODE_SHUTDOWN_GRACE_S: "${NODE_SHUTDOWN_GRACE_S:-5}"
     healthcheck: { disable: true }
     volumes: [node-a:/data]
     ports: ["9301:9300"]
