@@ -83,7 +83,10 @@ class StorageNode:
                  peers: list[str] | None = None, cluster_key: bytes | None = None,
                  heartbeat_interval: float = 2.0, latency_ms: int = 0,
                  idle_timeout: float = 30.0, header_timeout: float = 10.0,
-                 payload_idle_timeout: float = 30.0):
+                 payload_idle_timeout: float = 30.0, shutdown_grace_s: float = 5.0):
+        if not math.isfinite(shutdown_grace_s) or shutdown_grace_s < 0:
+            raise ValueError("shutdown_grace_s must be a nonnegative, finite number of seconds")
+        self.shutdown_grace_s = shutdown_grace_s
         for name, value in (("idle_timeout", idle_timeout), ("header_timeout", header_timeout),
                             ("payload_idle_timeout", payload_idle_timeout)):
             if not math.isfinite(value) or value <= 0:
@@ -110,6 +113,9 @@ class StorageNode:
         self.udp_transport = None
         self._servers: list = []
         self._tasks: list = []
+        self._connections: dict[asyncio.Task, asyncio.StreamWriter] = {}
+        self._stopping = False
+        self._stop_task = None
         self._last_foreign_log = 0.0
         self._foreign_logged = 0
 
@@ -124,30 +130,67 @@ class StorageNode:
     # ------------------------------------------------------------- lifecycle
     async def start(self):
         loop = asyncio.get_running_loop()
-        self._servers.append(await asyncio.start_server(self._handle_tcp, self.host, self.port))
+        self._servers.append(await asyncio.start_server(
+            lambda r, w: self._accept_connection(self._handle_tcp, r, w), self.host, self.port))
         await loop.create_datagram_endpoint(lambda: HeartbeatProtocol(self), local_addr=(self.host, self.udp_port))
         if self.http_port:
-            self._servers.append(await asyncio.start_server(self._handle_http, self.host, self.http_port))
+            self._servers.append(await asyncio.start_server(
+                lambda r, w: self._accept_connection(self._handle_http, r, w), self.host, self.http_port))
         self._tasks.append(asyncio.create_task(self._heartbeat_loop()))
         log.info("[%s] BSP/TCP on %s:%s  heartbeat/UDP on %s  HTTP on %s  data=%s",
                  self.node_id, self.host, self.port, self.udp_port, self.http_port, self.store.root)
 
     async def stop(self):
-        for t in self._tasks:
-            t.cancel()
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self._shutdown())
+        await asyncio.shield(self._stop_task)
+
+    def _accept_connection(self, handler, reader, writer):
+        if self._stopping:
+            writer.transport.abort()
+            return
+        task = asyncio.create_task(handler(reader, writer))
+        self._connections[task] = writer
+        task.add_done_callback(self._connection_done)
+
+    def _connection_done(self, task):
+        self._connections.pop(task, None)
+        if not task.cancelled() and task.exception() is not None:
+            log.warning("[%s] connection handler failed: %s", self.node_id, task.exception())
+
+    async def _shutdown(self):
+        self._stopping = True
         for s in self._servers:
             s.close()
+        for t in self._tasks:
+            t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
         if self.udp_transport:
             self.udp_transport.close()
+        if self._connections:
+            _, pending = await asyncio.wait(list(self._connections), timeout=self.shutdown_grace_s)
+            for task in pending:
+                writer = self._connections.get(task)
+                if writer is not None:
+                    writer.transport.abort()
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        # Wait for listener/transport closure after draining clients. On newer
+        # Python versions Server.wait_closed() also waits for accepted clients.
+        await asyncio.gather(*(s.wait_closed() for s in self._servers))
+        self._servers.clear()
+        self._tasks.clear()
 
     # ------------------------------------------------------------- TCP / BSP
     async def _handle_tcp(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.metrics["connections"] += 1
         try:
-            while True:
+            while not self._stopping:
                 phase = "idle"
                 try:
                     first = await asyncio.wait_for(reader.readexactly(1), self.idle_timeout)
+                    if self._stopping:
+                        break
                     phase = "header"
                     # One deadline for the entire header, including trickled bytes.
                     async with asyncio.timeout(self.header_timeout):
@@ -178,6 +221,10 @@ class StorageNode:
             pass
         finally:
             writer.close()
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass
 
     async def _read_payload(self, reader: asyncio.StreamReader, length: int) -> bytes:
         """Allow a slow transfer to continue while bytes keep arriving."""
@@ -417,6 +464,10 @@ class StorageNode:
             pass
         finally:
             writer.close()
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass
 
 
 __all__ = ["StorageNode", "EMPTY_KEY"]

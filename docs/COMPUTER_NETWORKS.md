@@ -111,6 +111,29 @@ The socket prints `b''` when the server closes it after the header deadline, and
 the stats show a header-timeout event. This demonstrates connection cleanup,
 not a throughput benchmark.
 
+### Graceful storage-node shutdown
+
+On POSIX systems, Ctrl+C (`SIGINT`) and `SIGTERM` trigger orderly shutdown.
+The node closes its BSP and HTTP listeners, stops heartbeat tasks and UDP,
+and gives accepted connections up to 5 seconds to finish. A BSP request already
+being received or processed may finish during this window; the connection does
+not start another request afterward. Idle or incomplete connections can remain
+until the grace period expires, when their transports are aborted and handlers
+cancelled. HTTP handlers use the same grace period.
+
+Use `--shutdown-grace SECONDS` or `NODE_SHUTDOWN_GRACE_S` to configure the
+nonnegative, finite grace period; `0` aborts remaining connections immediately.
+The Compose node services pass through this environment variable. Nodes launched
+with `--cluster` drain concurrently. Repeated calls to `StorageNode.stop()` share
+one cleanup task.
+
+This is connection cleanup, not a guarantee that every upload completes during
+shutdown. Clients may need to retry interrupted requests. Cancellation cannot
+forcibly stop a disk operation already executing in a worker thread, so the
+grace period is not a hard bound on process exit. BSP/1 framing, replication
+semantics, and stored chunks are unchanged. On platforms without asyncio signal
+handlers, Ctrl+C uses the `asyncio.run` cancellation cleanup path.
+
 ### Replication pipeline (chain replication)
 
 A `PUT` with `FLAG_FORWARD` carries `[uint16 len][json list of host:port][chunk]`.
