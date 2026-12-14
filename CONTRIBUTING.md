@@ -29,9 +29,9 @@ Difficulty labels describe the expected effort:
 
 | Label | What it means |
 |---|---|
-| `difficulty: easy` | Small and well scoped. The issue points to the exact files. Good for your first contribution. |
-| `difficulty: medium` | Needs you to understand one part of the system, such as the service layer or the storage controller. |
-| `difficulty: hard` | Spans several layers (for example contracts, Python and UI) or needs design work. Discuss your approach on the issue first. |
+| `easy` | Small and well scoped. The issue points to the exact files. Good for your first contribution. |
+| `medium` | Needs you to understand one part of the system, such as the service layer or the storage controller. |
+| `hard` | Spans several layers (for example contracts, Python and UI) or needs design work. Discuss your approach on the issue first. |
 
 ## Finding an issue
 
