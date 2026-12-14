@@ -28,11 +28,11 @@ BlockShare is a project in **OSDC Winter of Code 2026**, run by the Open Source 
 
 ## Finding an issue
 
-The difficulty label on each issue sets its points:
+Each issue has one difficulty label, which sets its points:
 
 | Label | Points | What it means |
 |---|---|---|
-| `easy` | 10 | Small and well scoped. The issue points to the exact files. These also carry [`good first issue`](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue). |
+| `easy` | 10 | Small and well scoped. The issue points to the exact files. |
 | `medium` | 25 | Needs you to understand one part of the project before changing it. |
 | `hard` | 50 | Spans several parts of the project or needs design work. Discuss your approach on the issue before you write code. |
 
