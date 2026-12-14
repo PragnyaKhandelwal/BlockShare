@@ -13,7 +13,7 @@ The storage layer is the same in both modes. Only the part that answers "who own
 
 [![CI](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml/badge.svg)](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml) [![Good first issues](https://img.shields.io/github/issues/PragnyaKhandelwal/BlockShare/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Want to contribute?** BlockShare is taking part in **Winter of Code**. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get set up, then pick a [good first issue](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue).
+**Want to contribute?** BlockShare is a project in **[OSDC Winter of Code 2026](https://woc.osdc.dev)** (15 Dec 2026 – 1 Jan 2027). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get set up, then pick a [good first issue](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue).
 
 ## About the project
 
@@ -207,7 +207,7 @@ python manage.py test tests            # protocol, cluster, services, API, pages
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the project layout, how to claim an issue and how pull requests are reviewed. Issues for the Winter of Code event carry the [`winter-of-code`](https://github.com/PragnyaKhandelwal/BlockShare/labels/winter-of-code) label, and [`good first issue`](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue) marks the best starting points. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the project layout, how to claim an issue and how pull requests are reviewed. Issues for OSDC Winter of Code are labelled `easy`, `medium` or `hard`, and are claimed on [woc.osdc.dev](https://woc.osdc.dev). [`good first issue`](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue) marks the best starting points. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 

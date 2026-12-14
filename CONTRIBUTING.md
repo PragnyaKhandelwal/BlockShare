@@ -1,12 +1,12 @@
 # Contributing to BlockShare
 
-Thanks for your interest in BlockShare. This guide explains how to pick an issue, set up the project, and get a pull request merged. If you are taking part in **Winter of Code**, read the [event rules](#winter-of-code) first.
+Thanks for your interest in BlockShare. This guide explains how to pick an issue, set up the project, and get a pull request merged. If you are taking part in **OSDC Winter of Code**, read the [event rules](#osdc-winter-of-code) first.
 
 By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Contents
 
-- [Winter of Code](#winter-of-code)
+- [OSDC Winter of Code](#osdc-winter-of-code)
 - [Finding an issue](#finding-an-issue)
 - [Setting up the project](#setting-up-the-project)
 - [Where things live](#where-things-live)
@@ -15,29 +15,26 @@ By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 - [Opening a pull request](#opening-a-pull-request)
 - [Getting help](#getting-help)
 
-## Winter of Code
+## OSDC Winter of Code
 
-Issues that are part of the event carry the [`winter-of-code`](https://github.com/PragnyaKhandelwal/BlockShare/labels/winter-of-code) label, along with a difficulty label.
+BlockShare is a project in **OSDC Winter of Code 2026**, run by the Open Source Developers Community (OSDC). Coding runs from **15 December 2026 to 1 January 2027, 11:59 PM IST**. The full rules are at [woc.osdc.dev](https://woc.osdc.dev); this section covers what matters for this repository.
 
-1. **Ask before you start.** Comment on the issue saying you would like to work on it, and briefly how you plan to do it. Wait until a maintainer assigns it to you. Pull requests for issues assigned to someone else will be closed.
-2. **One issue at a time.** You can hold one assigned issue at a time. Once your pull request is merged, or after a maintainer reviews it, ask for the next one.
-3. **Keep it moving.** If there is no update from you for **7 days**, the issue may be unassigned so someone else can take it. If you are stuck or busy, say so on the issue; that is completely fine.
-4. **Your own work.** You must understand, run and test every change you submit. Pull requests that look auto-generated, do not run, or change unrelated files will be closed.
-5. **No drive-by changes.** Typo fixes and formatting changes on their own are welcome as part of a real issue, but do not open separate pull requests just to change whitespace or wording.
-
-Difficulty labels describe the expected effort:
-
-| Label | What it means |
-|---|---|
-| `easy` | Small and well scoped. The issue points to the exact files. Good for your first contribution. |
-| `medium` | Needs you to understand one part of the system, such as the service layer or the storage controller. |
-| `hard` | Spans several layers (for example contracts, Python and UI) or needs design work. Discuss your approach on the issue first. |
+1. **Claim the issue on [woc.osdc.dev](https://woc.osdc.dev), not in a GitHub comment.** Sign in with GitHub, submit your contributor application, then claim the issue. A mentor approves claims, and the issue then shows *Assigned to @you for OSDC Winter of Code*. Do not start before your claim is approved: only the approved contributor scores for an issue.
+2. **At most 2 active claims** per contributor at a time.
+3. **Reference the issue in your pull request.** The description must contain `Fixes #<number>` (or `Closes` or `Resolves`). Without it, the pull request does not score. Only the first merged pull request for an issue scores, and it must be merged inside the coding window.
+4. **Keep it moving.** If there is no pull request 5 days after your claim was approved, you get a reminder, and the issue may then be reassigned. If you are stuck, say so on the issue or on the project's channel on the OSDC Discord; that is completely fine.
+5. **Your own work.** You must understand, run and test every change you submit. Pull requests that look auto-generated, do not run, or change unrelated files will be closed.
+6. **Stay in scope.** Change only what the issue asks for. Separate pull requests that only change whitespace or wording are not accepted.
 
 ## Finding an issue
 
-- [`good first issue`](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue): the best place to start.
-- `area: …` labels tell you which part of the code an issue touches: `backend`, `api`, `frontend`, `smart-contracts`, `storage-node`, `cli`.
-- `needs design`: agree on an approach in the comments before writing code.
+The difficulty label on each issue sets its points:
+
+| Label | Points | What it means |
+|---|---|---|
+| `easy` | 10 | Small and well scoped. The issue points to the exact files. These also carry [`good first issue`](https://github.com/PragnyaKhandelwal/BlockShare/labels/good%20first%20issue). |
+| `medium` | 25 | Needs you to understand one part of the project before changing it. |
+| `hard` | 50 | Spans several parts of the project or needs design work. Discuss your approach on the issue before you write code. |
 
 Found a bug or have an idea that is not listed? [Open an issue](https://github.com/PragnyaKhandelwal/BlockShare/issues/new/choose) using one of the templates before starting work, so we can agree on it first.
 
@@ -160,7 +157,7 @@ python manage.py test tests.test_app.ConventionalModeTests.test_full_user_story
 ## Opening a pull request
 
 1. Push your branch to your fork and open a pull request against `main`.
-2. Fill in the pull request template, and include `Closes #<issue number>` so the issue closes when it merges.
+2. Fill in the pull request template, and include `Fixes #<issue number>` in the description. OSDC Winter of Code only scores pull requests that reference their issue this way, and it also closes the issue when the pull request merges.
 3. For UI changes, add before and after screenshots in light and dark mode.
 4. Make sure CI passes. If it fails, open the failing job, fix the cause and push again. You do not need to open a new pull request.
 5. A maintainer will review, usually within a few days. Reply to each comment, either with a change or an explanation. Push follow-up commits rather than force-pushing, so the review history stays readable.

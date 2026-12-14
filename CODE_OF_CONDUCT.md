@@ -64,7 +64,8 @@ maintainers ([@PragnyaKhandelwal](https://github.com/PragnyaKhandelwal),
 [@Pratishtha5](https://github.com/Pratishtha5) and
 [@asgt2408](https://github.com/asgt2408)). Contact any of them privately through
 the official communication channel of the event you are participating in, or
-through the contact details on their GitHub profiles.
+through the contact details on their GitHub profiles. During OSDC Winter of Code you
+can also report abusive or spam accounts to the organisers at info@osdc.dev.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

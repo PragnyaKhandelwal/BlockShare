@@ -1,6 +1,8 @@
 ## Linked issue
 
-Closes #
+Fixes #
+
+<!-- Required: OSDC Winter of Code only scores pull requests whose description says "Fixes #<issue number>". -->
 
 ## What changed and why
 
@@ -22,7 +24,7 @@ Closes #
 
 ## Checklist
 
-- [ ] I was assigned to the linked issue
+- [ ] My claim for the linked issue was approved on woc.osdc.dev
 - [ ] This pull request changes only what the issue needs
 - [ ] I added or updated tests
 - [ ] I updated the docs (README, `docs/`, `.env.example`) if behaviour or settings changed

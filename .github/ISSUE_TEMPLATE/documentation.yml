@@ -1,6 +1,5 @@
 name: Documentation
 description: Something in the README, docs/ or code comments is missing, wrong or unclear
-labels: ["documentation", "needs triage"]
 body:
   - type: input
     id: location
