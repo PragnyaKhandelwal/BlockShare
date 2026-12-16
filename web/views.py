@@ -1,6 +1,5 @@
 import json
 import math
-import secrets
 import time
 
 from django.conf import settings
@@ -8,7 +7,7 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
-from django.db import transaction, IntegrityError
+from django.db import IntegrityError
 from django.db.models import Avg, Count, Sum
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
@@ -25,6 +24,7 @@ from accounts.models import Profile, generate_nonce
 from accounts.wallet import (
     build_metamask_challenge,
     ensure_wallet,
+    find_or_create_metamask_user,
     user_for_metamask_address,
     verify_metamask_signature,
 )
@@ -129,36 +129,15 @@ def metamask_verify(request):
     if not verify_metamask_signature(address, signature, challenge["nonce"], action="Sign in to"):
         return JsonResponse({"error": "MetaMask signature verification failed."}, status=401)
 
-    linked_user = user_for_metamask_address(address)
-    if linked_user:
-        user = linked_user
-        profile = ensure_wallet(user)
-    else:
-        User = get_user_model()
-        short = f"{address[:6].lower()}_{address[-4:].lower()}"
-        username = f"mm_{short}"
-        if User.objects.filter(username=username).exists():
-            username = f"mm_{short}_{secrets.token_hex(2)}"
-
-        try:
-            with transaction.atomic():
-                user = User.objects.create_user(username=username, password=None)
-                user.set_unusable_password()
-                user.save()
-
-                profile = ensure_wallet(user)
-                profile.metamask_address = address
-                profile.save(update_fields=["metamask_address"])
-        except IntegrityError:
-            user = user_for_metamask_address(address)
-            if not user:
-                return JsonResponse({"error": "Account creation conflict. Please try again."}, status=409)
-            profile = ensure_wallet(user)
-        else:
-            messages.success(
-                request,
-                f"Welcome {user.username}! Linked MetaMask ({address[:8]}...) to your custodial wallet ({profile.eth_address}).",
-            )
+    try:
+        user, profile, created = find_or_create_metamask_user(address)
+    except IntegrityError:
+        return JsonResponse({"error": "Account creation conflict. Please try again."}, status=409)
+    if created:
+        messages.success(
+            request,
+            f"Welcome {user.username}! Linked MetaMask ({address[:8]}...) to your custodial wallet ({profile.eth_address}).",
+        )
 
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
 

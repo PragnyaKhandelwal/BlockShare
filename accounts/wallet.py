@@ -1,10 +1,11 @@
 """Custodial wallet management (key generation, encryption at rest) and MetaMask auth."""
 import base64
 import hashlib
+import secrets
 
 from cryptography.fernet import Fernet
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from web3 import Web3
@@ -73,3 +74,38 @@ def verify_metamask_signature(
         return Web3.to_checksum_address(recovered) == checksum_addr
     except Exception:
         return False
+
+
+def find_or_create_metamask_user(address: str):
+    """Return (user, profile, created) for the account linked to a MetaMask wallet.
+
+    First sign-in creates a passwordless account whose name derives from the
+    address. Shared by the session-based web flow and the token-based REST
+    flow so both entry points behave identically.
+    """
+    from django.contrib.auth import get_user_model
+
+    linked_user = user_for_metamask_address(address)
+    if linked_user:
+        return linked_user, ensure_wallet(linked_user), False
+
+    User = get_user_model()
+    short = f"{address[:6].lower()}_{address[-4:].lower()}"
+    username = f"mm_{short}"
+    if User.objects.filter(username=username).exists():
+        username = f"mm_{short}_{secrets.token_hex(2)}"
+
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(username=username, password=None)
+            user.set_unusable_password()
+            user.save()
+            profile = ensure_wallet(user)
+            profile.metamask_address = address
+            profile.save(update_fields=["metamask_address"])
+    except IntegrityError:  # linked concurrently by another sign-in
+        user = user_for_metamask_address(address)
+        if not user:
+            raise
+        return user, ensure_wallet(user), False
+    return user, profile, True

@@ -95,6 +95,26 @@ To use real machines on a LAN, start a node on each one and add it from the Stor
 python -m storage_node --node-id node-b --port 9000 --advertise-host 192.168.1.102 --peers 192.168.1.101:10000 --cluster-key <shared secret>
 ```
 
+## Standalone frontend (React SPA)
+
+The server-rendered pages have a standalone single-page-app counterpart in [`frontend/`](frontend) — a React + Vite app that talks to the same REST API (`/api/`) with token authentication, so it can be deployed anywhere (it is set up for Vercel) while Django and the storage cluster stay where they are:
+
+- **Auth:** login, register, and sign in with MetaMask (`personal_sign` challenge over the token endpoints).
+- **Files:** list, drag & drop upload, download, share/revoke with expiry, rename, transfer, version history/restore, chunk map and Merkle verification.
+- **Cluster & chain:** storage node status, chain explorer with wallet balances, and the admin control panel (mode switch, repair, GC, chain sync).
+
+To run it locally against the Django backend started above:
+
+```bash
+cd frontend
+npm install
+npm run dev          # http://localhost:5173, proxies /api to 127.0.0.1:8000
+```
+
+The dev server proxies `/api`, so no CORS is involved by default. To exercise the real cross-origin path (as in production), set `VITE_API_URL=http://127.0.0.1:8000` in `frontend/.env.local` — the backend already allows the Vite port in `DEBUG` mode.
+
+To deploy on Vercel: import the repo, set the root directory to `frontend`, and set `VITE_API_URL` to the backend's public URL (for example the Render deployment above). Then allow that Vercel origin on the backend via `CORS_ALLOWED_ORIGINS` (or `CORS_ALLOWED_ORIGIN_REGEXES` for preview URLs) — see [`.env.example`](.env.example). [`frontend/vercel.json`](frontend/vercel.json) already contains the SPA rewrite and asset caching rules.
+
 ## Restore an older file version
 
 Open **My Files**, select a file, then select an older version in its version history.

@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework.authtoken",
     "drf_spectacular",
+    "corsheaders",
     "core",
     "accounts",
     "storage",
@@ -42,6 +43,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -128,6 +130,21 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
 }
+
+# Cross-origin calls from the standalone SPA (Vercel, local frontend dev servers).
+# Auth travels in the Authorization header, so credentialed CORS is never needed.
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+# Regexes let a deployment accept every Vercel PR-preview URL without listing them one by one.
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r for r in (x.strip() for x in os.environ.get("CORS_ALLOWED_ORIGIN_REGEXES", "").split(",")) if r
+]
+if DEBUG:  # local frontend dev servers: Vite (5173) and Next.js (3000)
+    CORS_ALLOWED_ORIGINS += [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
 
 # ----------------------------------------------------------------- BlockShare
 # Storage nodes seeded at bootstrap: "id@host:port[/udp_port[/http_port]]", comma separated

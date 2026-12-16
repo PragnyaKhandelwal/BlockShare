@@ -30,3 +30,29 @@ class Profile(models.Model):
 
     def __str__(self):
         return f"{self.user.username} ({self.eth_address})"
+
+
+class MetaMaskChallenge(models.Model):
+    """Single-use nonce backing the token-based MetaMask REST endpoints.
+
+    The server-rendered pages keep their challenge in the session, but the
+    standalone SPA calls the API cross-origin and relies on Authorization
+    headers instead of cookies, so the challenge is stored here: one row per
+    wallet and purpose, replaced on every request, and consumed on use.
+    """
+
+    LOGIN = "login"
+    LINK = "link"
+
+    address = models.CharField(max_length=42, db_index=True)
+    purpose = models.CharField(max_length=8, choices=[(LOGIN, "Sign in"), (LINK, "Link wallet")])
+    nonce = models.CharField(max_length=64, default=generate_nonce)
+    created_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["address", "purpose"], name="unique_metamask_challenge"),
+        ]
+
+    def __str__(self):
+        return f"{self.purpose} challenge for {self.address}"

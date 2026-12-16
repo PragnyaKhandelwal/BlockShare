@@ -1,6 +1,10 @@
 import json
 
+import time
+
 import requests
+from web3 import Web3
+from django.db import IntegrityError
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Avg, Count, Sum
@@ -15,9 +19,16 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.wallet import ensure_wallet
+from accounts.models import MetaMaskChallenge, Profile, generate_nonce
+from accounts.wallet import (
+    build_metamask_challenge,
+    ensure_wallet,
+    find_or_create_metamask_user,
+    verify_metamask_signature,
+)
 from coordination import get_coordinator
 from coordination.base import CoordinationError
+from coordination.eth import CONTRACT_NAMES, get_chain
 from coordination.models import ChainTransaction
 from core.models import OperationMetric, SystemConfig
 from core.services import set_blockchain_mode, update_settings
@@ -54,6 +65,118 @@ def register(request):
 def me(request):
     ensure_wallet(request.user)
     return Response(s.UserSerializer(request.user).data)
+
+
+# ------------------------------------------------- MetaMask auth (token-based, used by the standalone SPA)
+
+METAMASK_NONCE_TTL_SECONDS = 300  # keep in sync with web/views.py NONCE_TTL_SECONDS
+
+
+def _mint_challenge(address, purpose):
+    """Store a fresh nonce for the wallet - one row per (address, purpose), replaced on every request."""
+    challenge = MetaMaskChallenge.objects.filter(address__iexact=address, purpose=purpose).first()
+    if challenge is None:
+        challenge = MetaMaskChallenge(address=address, purpose=purpose)
+    challenge.nonce = generate_nonce()
+    challenge.save()  # auto_now keeps created_at current, restarting the TTL
+    return challenge
+
+
+def _pop_challenge(address, purpose):
+    """Return the stored challenge only if it is still fresh; it is single-use either way."""
+    challenge = MetaMaskChallenge.objects.filter(address__iexact=address, purpose=purpose).first()
+    fresh = challenge is not None and (time.time() - challenge.created_at.timestamp()) <= METAMASK_NONCE_TTL_SECONDS
+    if challenge is not None:
+        challenge.delete()
+    return challenge if fresh else None
+
+
+@extend_schema(responses={"address": str, "nonce": str, "message": str})
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def metamask_nonce(request):
+    """Step 1 of MetaMask sign-in: mint the challenge message for the wallet to sign."""
+    raw_address = (request.query_params.get("address") or "").strip()
+    purpose = request.query_params.get("mode", "login")
+
+    if purpose not in (MetaMaskChallenge.LOGIN, MetaMaskChallenge.LINK):
+        return _error("Invalid challenge mode.")
+    if not Web3.is_address(raw_address):
+        return _error("Invalid Ethereum address.")
+    if purpose == MetaMaskChallenge.LINK and not request.user.is_authenticated:
+        return _error("Authentication required to link a wallet.", 401)
+
+    address = Web3.to_checksum_address(raw_address)
+    challenge = _mint_challenge(address, purpose)
+    action = "Link wallet to" if purpose == MetaMaskChallenge.LINK else "Sign in to"
+    return Response({
+        "address": address,
+        "nonce": challenge.nonce,
+        "message": build_metamask_challenge(address, challenge.nonce, action=action),
+    })
+
+
+@extend_schema(request=s.MetaMaskSignatureSerializer)
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def metamask_verify(request):
+    """Step 2 of MetaMask sign-in: verify the signature and return an auth token."""
+    ser = s.MetaMaskSignatureSerializer(data=request.data)
+    ser.is_valid(raise_exception=True)
+    address = Web3.to_checksum_address(ser.validated_data["address"])
+
+    challenge = _pop_challenge(address, MetaMaskChallenge.LOGIN)
+    if challenge is None:
+        return _error("Sign-in challenge expired or missing. Please try again.", 401)
+    if not verify_metamask_signature(address, ser.validated_data["signature"], challenge.nonce, action="Sign in to"):
+        return _error("MetaMask signature verification failed.", 401)
+
+    try:
+        user, profile, _created = find_or_create_metamask_user(address)
+    except IntegrityError:
+        return _error("Account creation conflict. Please try again.", 409)
+
+    token, _ = Token.objects.get_or_create(user=user)
+    return Response({
+        **s.UserSerializer(user).data,
+        "token": token.key,
+        "metamask_address": address,
+        "custodial_address": profile.eth_address,
+    })
+
+
+@extend_schema(request=s.MetaMaskSignatureSerializer)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def metamask_link(request):
+    """Link (or unlink) the caller's MetaMask wallet, mirroring the web flow."""
+    profile = ensure_wallet(request.user)
+
+    if request.data.get("unlink"):
+        if not request.user.has_usable_password():
+            return _error("Cannot unlink MetaMask because this account has no password set.")
+        profile.metamask_address = None
+        profile.save(update_fields=["metamask_address"])
+        return Response({"metamask_address": None, "custodial_address": profile.eth_address})
+
+    ser = s.MetaMaskSignatureSerializer(data=request.data)
+    ser.is_valid(raise_exception=True)
+    address = Web3.to_checksum_address(ser.validated_data["address"])
+
+    challenge = _pop_challenge(address, MetaMaskChallenge.LINK)
+    if challenge is None:
+        return _error("Wallet link challenge expired or missing. Please try again.", 401)
+    if Profile.objects.filter(metamask_address__iexact=address).exclude(pk=profile.pk).exists():
+        return _error("This MetaMask wallet is already linked to another account.", 409)
+    if not verify_metamask_signature(address, ser.validated_data["signature"], challenge.nonce, action="Link wallet to"):
+        return _error("Invalid signature for wallet linking.", 401)
+
+    try:
+        profile.metamask_address = address
+        profile.save(update_fields=["metamask_address"])
+    except IntegrityError:
+        return _error("This MetaMask wallet is already linked to another account.", 409)
+    return Response({"metamask_address": profile.metamask_address, "custodial_address": profile.eth_address})
 
 
 # ---------------------------------------------------------------- files
@@ -348,6 +471,46 @@ def chain_config(request):
         "contracts": {"NodeRegistry": config.node_registry_address, "FileRegistry": config.file_registry_address,
                       "FileSharing": config.file_sharing_address},
     })
+
+
+@api_view(["GET"])
+def blockchain_explorer(request):
+    """Chain state for the standalone SPA's explorer page (JSON mirror of the server-rendered view)."""
+    ensure_wallet(request.user)
+    config = SystemConfig.get()
+    data = {
+        "mode": config.mode,
+        "connected": False,
+        "contracts": {name: getattr(config, field) for name, field in
+                      zip(CONTRACT_NAMES, ("node_registry_address", "file_registry_address", "file_sharing_address"))},
+    }
+    chain = get_chain()
+    data["connected"] = chain.ping()
+    if data["connected"]:
+        try:
+            w3 = chain.w3
+            latest = w3.eth.block_number
+            blocks = [
+                {"number": n, "hash": "0x" + bytes(w3.eth.get_block(n)["hash"]).hex(),
+                 "txs": len(w3.eth.get_block(n)["transactions"]), "gas": w3.eth.get_block(n)["gasUsed"],
+                 "ts": w3.eth.get_block(n)["timestamp"]}
+                for n in range(latest, max(-1, latest - 9), -1)
+            ]
+            wallets = [
+                {"user": u.username, "address": (addr := ensure_wallet(u).eth_address),
+                 "balance_eth": chain.balance_eth(addr), "is_me": u.pk == request.user.pk}
+                for u in get_user_model().objects.order_by("username")
+            ]
+            data.update({"chain_id": chain.chain_id, "latest": latest, "blocks": blocks,
+                         "client": w3.client_version, "wallets": wallets})
+        except Exception as exc:
+            data["error"] = str(exc)
+    data["transactions"] = s.ChainTxSerializer(
+        ChainTransaction.objects.select_related("user", "file")[:30], many=True).data
+    data["gas_by_function"] = list(
+        ChainTransaction.objects.filter(ok=True).values("function")
+        .annotate(avg_gas=Avg("gas_used"), n=Count("id"), avg_latency_ms=Avg("latency_ms")).order_by("function"))
+    return Response(data)
 
 
 # ---------------------------------------------------------------- read-only JSON-RPC proxy

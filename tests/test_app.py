@@ -6,16 +6,22 @@ Blockchain-mode tests run when a dev chain is reachable at BLOCKSHARE_TEST_RPC
 import os
 import unittest
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import requests
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from eth_account import Account
+from eth_account.messages import encode_defunct
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
+from accounts.models import MetaMaskChallenge
+from accounts.wallet import ensure_wallet
 from coordination.base import CoordinationError
 from coordination.merkle import merkle_proof, merkle_root, verify_proof
 from core.models import SystemConfig
@@ -696,3 +702,147 @@ class PwaTests(TransactionTestCase):
         r = self.client.get("/login/")
         self.assertContains(r, 'rel="manifest"')
         self.assertContains(r, "apple-touch-icon")
+
+
+class SpaApiTests(TransactionTestCase):
+    """CORS and the token-based MetaMask endpoints the standalone SPA depends on.
+
+    These need no storage cluster: they exercise the auth surface only.
+    """
+
+    def setUp(self):
+        self.wallet = Account.create()
+
+    def _sign(self, message):
+        return self.wallet.sign_message(encode_defunct(text=message)).signature.hex()
+
+    def _login(self):
+        challenge = self.client.get("/api/auth/metamask/nonce/", {"address": self.wallet.address}).json()
+        return self.client.post(
+            "/api/auth/metamask/verify/",
+            {"address": self.wallet.address, "signature": self._sign(challenge["message"])},
+            content_type="application/json",
+        )
+
+    def test_cors_allowed_and_disallowed_origins(self):
+        with override_settings(CORS_ALLOWED_ORIGINS=["https://blockshare.vercel.app"]):
+            r = self.client.get("/api/auth/me/", HTTP_ORIGIN="https://blockshare.vercel.app")
+            self.assertEqual(r["Access-Control-Allow-Origin"], "https://blockshare.vercel.app")
+
+            r = self.client.get("/api/auth/me/", HTTP_ORIGIN="https://evil.example")
+            self.assertNotIn("Access-Control-Allow-Origin", r)
+
+    def test_cors_preflight_allows_token_and_multipart_uploads(self):
+        with override_settings(CORS_ALLOWED_ORIGINS=["https://blockshare.vercel.app"]):
+            r = self.client.options(
+                "/api/files/",
+                HTTP_ORIGIN="https://blockshare.vercel.app",
+                HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+                HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization, content-type",
+            )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r["Access-Control-Allow-Origin"], "https://blockshare.vercel.app")
+            headers = r["Access-Control-Allow-Headers"].lower()
+            self.assertIn("authorization", headers)
+            self.assertIn("content-type", headers)
+
+    def test_metamask_login_creates_token_and_user(self):
+        r = self._login()
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["metamask_address"], self.wallet.address)
+        self.assertTrue(data["token"])
+
+        me = self.client.get("/api/auth/me/", HTTP_AUTHORIZATION=f"Token {data['token']}")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["username"], data["username"])
+
+    def test_challenges_are_single_use(self):
+        challenge = self.client.get("/api/auth/metamask/nonce/", {"address": self.wallet.address}).json()
+        payload = {"address": self.wallet.address, "signature": self._sign(challenge["message"])}
+        self.assertEqual(
+            self.client.post("/api/auth/metamask/verify/", payload, content_type="application/json").status_code, 200
+        )
+        # The nonce was consumed by the first verify - a replay must be refused.
+        self.assertEqual(
+            self.client.post("/api/auth/metamask/verify/", payload, content_type="application/json").status_code, 401
+        )
+
+    def test_expired_challenge_is_refused(self):
+        challenge = self.client.get("/api/auth/metamask/nonce/", {"address": self.wallet.address}).json()
+        MetaMaskChallenge.objects.update(created_at=timezone.now() - timedelta(seconds=301))
+        payload = {"address": self.wallet.address, "signature": self._sign(challenge["message"])}
+        self.assertEqual(
+            self.client.post("/api/auth/metamask/verify/", payload, content_type="application/json").status_code, 401
+        )
+
+    def test_bad_signature_creates_no_account(self):
+        self.client.get("/api/auth/metamask/nonce/", {"address": self.wallet.address})
+        r = self.client.post(
+            "/api/auth/metamask/verify/",
+            {"address": self.wallet.address, "signature": "0x" + "00" * 65},
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 401)
+        self.assertFalse(
+            get_user_model().objects.filter(profile__metamask_address__iexact=self.wallet.address).exists()
+        )
+
+    def test_metamask_sign_in_finds_the_linked_account(self):
+        user = get_user_model().objects.create_user(username="alice", password="blockshare123")
+        profile = ensure_wallet(user)
+        profile.metamask_address = self.wallet.address
+        profile.save(update_fields=["metamask_address"])
+
+        r = self._login()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["username"], "alice")
+
+    def test_metamask_link_and_unlink(self):
+        user = get_user_model().objects.create_user(username="alice", password="blockshare123")
+        token = Token.objects.get_or_create(user=user)[0].key
+        auth = {"HTTP_AUTHORIZATION": f"Token {token}"}
+
+        nonce = self.client.get(
+            "/api/auth/metamask/nonce/", {"address": self.wallet.address, "mode": "link"}, **auth
+        ).json()
+        r = self.client.post(
+            "/api/auth/metamask/link/",
+            {"address": self.wallet.address, "signature": self._sign(nonce["message"])},
+            content_type="application/json",
+            **auth,
+        )
+        self.assertEqual(r.status_code, 200)
+        user.profile.refresh_from_db()
+        self.assertEqual(user.profile.metamask_address, self.wallet.address)
+
+        r = self.client.post(
+            "/api/auth/metamask/link/", {"unlink": "true"}, content_type="application/json", **auth
+        )
+        self.assertEqual(r.status_code, 200)
+        user.profile.refresh_from_db()
+        self.assertIsNone(user.profile.metamask_address)
+
+    def test_link_requires_auth_and_passwordless_accounts_cannot_unlink(self):
+        r = self.client.get("/api/auth/metamask/nonce/", {"address": self.wallet.address, "mode": "link"})
+        self.assertEqual(r.status_code, 401)
+
+        token = self._login().json()["token"]
+        r = self.client.post(
+            "/api/auth/metamask/link/", {"unlink": "true"}, content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {token}",
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_blockchain_explorer_requires_auth_and_returns_history(self):
+        r = self.client.get("/api/blockchain/")
+        self.assertIn(r.status_code, (401, 403))
+
+        token = self._login().json()["token"]
+        r = self.client.get("/api/blockchain/", HTTP_AUTHORIZATION=f"Token {token}")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertIn(data["mode"], ("conventional", "blockchain"))
+        self.assertIn("connected", data)
+        self.assertEqual(data["transactions"], [])  # fresh DB: nothing has touched the chain yet
+        self.assertIn("NodeRegistry", data["contracts"])
