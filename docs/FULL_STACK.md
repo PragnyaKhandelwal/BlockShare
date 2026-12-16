@@ -75,6 +75,10 @@ core_operationmetric(op, mode, duration_ms)  ← conventional vs blockchain comp
 |---|---|
 | `POST /api/auth/register/` | create user (+ wallet), returns token |
 | `POST /api/auth/token/` | obtain token |
+| `GET /api/auth/me/` | current user (token auth) |
+| `GET /api/auth/metamask/nonce/?address=0x…` | step 1 of MetaMask sign-in: challenge message to sign (`mode=link` for wallet linking, requires auth) |
+| `POST /api/auth/metamask/verify/` | step 2: verify the signature, return a token (first sign-in creates the account) |
+| `POST /api/auth/metamask/link/` | link the signed wallet to the caller's account (`{"unlink": true}` to unlink) |
 | `GET /api/files/` | my files (from the active coordinator) |
 | `POST /api/files/upload/` | multipart upload |
 | `GET /api/files/{id}/` | detail incl. versions and shares |
@@ -99,6 +103,12 @@ curl -H "Authorization: Token $TOKEN" -H 'Content-Type: application/json' \
      -d '{"username":"bob","permission":"read"}' http://localhost:8000/api/files/<id>/share/
 ```
 
+The API also serves a cross-origin SPA (e.g. a React/Vercel frontend): origins are
+configured through the `CORS_ALLOWED_ORIGINS` / `CORS_ALLOWED_ORIGIN_REGEXES`
+environment variables (local Vite/Next dev servers are allowed in `DEBUG`), and
+MetaMask sign-in happens over the token endpoints above instead of the session,
+since the SPA keeps its credentials in the `Authorization` header rather than cookies.
+
 ## 5. Engineering practices
 
 * **Service layer** — UI and API call the same functions (`files/services.py`), so behaviour is identical.
@@ -108,3 +118,26 @@ curl -H "Authorization: Token $TOKEN" -H 'Content-Type: application/json' \
 * **Configuration** via environment variables (12-factor); Postgres via `DATABASE_URL`.
 * **Tests** — 24 Python tests (`python manage.py test tests`) + 10 contract tests; GitHub Actions CI runs contracts, backend (against a real Hardhat chain) and the Docker build.
 * **Deployment** — Dockerfile (all-in-one with supervisord), docker-compose (7 containers on a private network), Render blueprint.
+
+## 6. Standalone frontend (React SPA)
+
+The UI also exists as a decoupled single-page app in [`frontend/`](../frontend) — React 18 + Vite + React Router — which consumes the REST API above with `Authorization: Token` headers instead of sessions. It proves the API is a complete, UI-independent contract: every page the server-rendered templates offer is available cross-origin.
+
+| Route | Page |
+|---|---|
+| `/login`, `/register` | token login, registration, sign in with MetaMask (`personal_sign` the nonce message from `/api/auth/metamask/nonce/`) |
+| `/` | dashboard: stats, mode indicator, recent files and transfers |
+| `/files`, `/files/<id>` | file list; detail with chunk map, Merkle verify, versions/restore, share/revoke with expiry, rename, transfer |
+| `/upload` | drag & drop upload with live XHR progress and cancel |
+| `/shared` | files other users granted to me |
+| `/nodes` | storage node status and cluster refresh |
+| `/chain` | chain explorer: contracts, wallet balances, transaction log |
+| `/admin-panel` | admin control panel: mode switch, repair, GC, chain sync |
+
+Local development:
+
+```bash
+cd frontend && npm install && npm run dev   # Vite on :5173, /api proxied to Django :8000
+```
+
+In production the SPA is deployed on **Vercel** (`frontend/vercel.json` holds the SPA rewrite and immutable asset caching). Set `VITE_API_URL` to the backend URL and allow that origin on the Django side with `CORS_ALLOWED_ORIGINS` / `CORS_ALLOWED_ORIGIN_REGEXES` (see `.env.example`). Theme preference is shared with the server-rendered UI via the same localStorage key, so the two frontends feel like one app.

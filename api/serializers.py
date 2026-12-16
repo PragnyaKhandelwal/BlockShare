@@ -84,6 +84,11 @@ class ShareRequestSerializer(serializers.Serializer):
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
+class MetaMaskSignatureSerializer(serializers.Serializer):
+    address = serializers.CharField(max_length=42)
+    signature = serializers.CharField()
+
+
 class UsernameSerializer(serializers.Serializer):
     username = serializers.CharField()
 
