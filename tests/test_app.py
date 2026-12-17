@@ -176,6 +176,10 @@ class ConventionalModeTests(BaseCase):
         ctrl = StorageController()
         for replica in replicas:
             self.assertTrue(ctrl.client(replica.node).has(bytes.fromhex(replica.sha256)))
+        # The failed upload is fresh, so its replicas sit inside the grace
+        # period; backdate them to prove the collection itself still works.
+        ChunkLocation.objects.filter(pk__in=[r.pk for r in replicas]).update(
+            last_referenced_at=timezone.now() - timedelta(hours=2))
         self.assertEqual(ctrl.garbage_collect()["removed_replicas"], 12)
         for replica in replicas:
             self.assertFalse(ctrl.client(replica.node).has(bytes.fromhex(replica.sha256)))
@@ -183,6 +187,65 @@ class ConventionalModeTests(BaseCase):
         self.assertEqual(file.latest_version, 1)
         self.assertEqual(file.versions.count(), 1)
         self.assertEqual(services.read_all(self.alice, file), b"original")
+
+    def test_garbage_collection_honors_the_grace_period(self):
+        """An unreferenced location is kept while it is younger than GC_GRACE_S
+        (its upload may still be between the nodes and the metadata), and it
+        is collected once the grace period has elapsed."""
+        from django.conf import settings
+        from files.models import FileVersion
+        from storage.controller import StorageController
+        from storage.models import ChunkLocation
+
+        file = self.upload(self.alice, b"registration pending")
+        # Steps 1-2 of upload_file() are done, but nothing references the blobs
+        # yet: FileVersion/Chunk rows and coordinator registration pending.
+        FileVersion.objects.filter(file=file).delete()
+        ctrl = StorageController()
+        orphans = ChunkLocation.objects.exclude(sha256__in=ctrl.referenced_blobs())
+        self.assertEqual(orphans.count(), 4)  # 1 chunk + 1 manifest, 2 replicas each
+        self.assertEqual(ctrl.garbage_collect(),
+                         {"removed_replicas": 0, "kept_in_grace": 4, "grace_s": settings.GC_GRACE_S})
+        self.assertEqual(orphans.count(), 4)
+        # Once the grace period has elapsed the same replicas are collected.
+        ChunkLocation.objects.update(
+            last_referenced_at=timezone.now() - timedelta(seconds=settings.GC_GRACE_S + 60))
+        self.assertEqual(ctrl.garbage_collect()["removed_replicas"], 4)
+        self.assertEqual(ChunkLocation.objects.count(), 0)
+
+    def test_garbage_collection_keeps_a_chunk_reused_by_deduplication(self):
+        """A deduplicated chunk creates no new location rows, so its existing
+        locations are refreshed instead: an upload reusing the chunk while its
+        metadata is still being created must not lose its data."""
+        from django.conf import settings
+        from files.models import Chunk, FileVersion
+        from storage.controller import StorageController
+        from storage.models import ChunkLocation
+
+        content = os.urandom(64 * 1024)
+        file = self.upload(self.alice, content)
+        sha = Chunk.objects.filter(version__file=file).get().sha256
+        FileVersion.objects.filter(file=file).delete()  # the chunk is now an orphan
+        ChunkLocation.objects.filter(sha256=sha).update(  # ... that has already outlived the grace period
+            last_referenced_at=timezone.now() - timedelta(seconds=settings.GC_GRACE_S + 60))
+
+        # A second upload with identical content deduplicates against the old
+        # chunk and refreshes its location rows instead of creating new ones.
+        ctrl = StorageController()
+        result = ctrl.upload(SimpleUploadedFile("second.bin", content))
+        self.assertEqual(result.deduplicated, 1)
+        for loc in ChunkLocation.objects.filter(sha256=sha):
+            self.assertGreater(loc.last_referenced_at, loc.created_at)
+        report = ctrl.garbage_collect()
+        self.assertEqual(report["removed_replicas"], 0)
+        self.assertIn(sha, [c.sha256 for c in result.chunks])
+        # The chunk is still on every replica and still downloadable.
+        data, _ = ctrl.fetch(sha, ctrl.locations([sha])[sha])
+        self.assertEqual(data, content)
+        # ... and after another full grace period it is finally collected.
+        ChunkLocation.objects.filter(sha256=sha).update(
+            last_referenced_at=timezone.now() - timedelta(seconds=settings.GC_GRACE_S + 60))
+        self.assertEqual(ctrl.garbage_collect()["removed_replicas"], 2)
 
     def test_failed_restore_keeps_manifest_tracked_for_cleanup(self):
         from django.db import IntegrityError
@@ -209,6 +272,10 @@ class ConventionalModeTests(BaseCase):
                 replicas = list(ChunkLocation.objects.exclude(pk__in=existing).select_related("node"))
                 self.assertEqual(len(replicas), 2)
                 ctrl = StorageController()
+                # Backdate past the grace period, as the failed restore's
+                # manifest has only just been stored.
+                ChunkLocation.objects.filter(pk__in=[r.pk for r in replicas]).update(
+                    last_referenced_at=timezone.now() - timedelta(hours=2))
                 self.assertEqual(ctrl.garbage_collect()["removed_replicas"], 2)
                 for replica in replicas:
                     self.assertFalse(ctrl.client(replica.node).has(bytes.fromhex(replica.sha256)))

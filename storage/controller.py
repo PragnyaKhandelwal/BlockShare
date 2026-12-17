@@ -17,9 +17,11 @@ import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
 from core.models import SystemConfig
 from storage_node.client import NodeClient, NodeError
@@ -132,7 +134,15 @@ class StorageController:
                 for node_id in node_ids:
                     node = self.nodes.get(node_id)
                     if node:
-                        ChunkLocation.objects.get_or_create(sha256=sha, node=node, defaults={"size": size})
+                        # A location that already exists is being reused (e.g. a
+                        # deduplicated chunk): touch it so garbage collection's
+                        # grace period starts over and cannot collect a replica
+                        # while the upload that reuses it is still in progress.
+                        location, created = ChunkLocation.objects.get_or_create(
+                            sha256=sha, node=node, defaults={"size": size})
+                        if not created:
+                            location.last_referenced_at = timezone.now()
+                            location.save(update_fields=["last_referenced_at"])
 
     # ------------------------------------------------------------ writing
     def _replicate(self, data: bytes, key_hex: str, already: set[str], candidates: list[StorageNode],
@@ -201,7 +211,9 @@ class StorageController:
             drain(0)
 
         chunks = [results[i] for i in sorted(results)]
-        self._record_locations([(c.sha256, c.size, set(c.nodes)) for c in chunks if not c.deduplicated])
+        # Deduplicated chunks reuse existing locations: record them as well so
+        # _record_locations refreshes their last_referenced_at.
+        self._record_locations([(c.sha256, c.size, set(c.nodes)) for c in chunks])
         under = sum(1 for c in chunks if len(c.nodes) < self.r)
         return UploadResult(chunks, total, dedup, under, self.log.items)
 
@@ -337,8 +349,18 @@ class StorageController:
         return report
 
     def garbage_collect(self) -> dict:
+        """Delete unreferenced replicas that have outlived the grace period.
+
+        A fresh location may belong to an upload that has reached the nodes but
+        not yet created its Chunk/FileVersion rows (step 1-3 of upload_file), so
+        only replicas nobody referenced for GC_GRACE_S seconds are collected.
+        """
         refs = self.referenced_blobs()
-        orphans = ChunkLocation.objects.exclude(sha256__in=list(refs)).select_related("node")
+        cutoff = timezone.now() - timedelta(seconds=settings.GC_GRACE_S)
+        orphans = (ChunkLocation.objects.exclude(sha256__in=list(refs))
+                   .filter(last_referenced_at__lte=cutoff).select_related("node"))
+        kept = (ChunkLocation.objects.exclude(sha256__in=list(refs))
+                .filter(last_referenced_at__gt=cutoff).count())
         removed = 0
         for loc in orphans:
             try:
@@ -347,4 +369,4 @@ class StorageController:
                 continue
             loc.delete()
             removed += 1
-        return {"removed_replicas": removed}
+        return {"removed_replicas": removed, "kept_in_grace": kept, "grace_s": settings.GC_GRACE_S}

@@ -157,6 +157,9 @@ NODE_TIMEOUT_S = float(os.environ.get("NODE_TIMEOUT_S", "8"))
 DEFAULT_CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", str(1024 * 1024)))
 DEFAULT_REPLICATION_FACTOR = int(os.environ.get("REPLICATION_FACTOR", "2"))
 TRANSFER_WORKERS = int(os.environ.get("TRANSFER_WORKERS", "4"))
+# An unreferenced replica younger than this is kept: it may belong to an upload
+# that has already reached the storage nodes but not yet registered its metadata.
+GC_GRACE_S = float(os.environ.get("GC_GRACE_S", "3600"))
 
 BLOCKCHAIN_RPC_URL = os.environ.get("BLOCKCHAIN_RPC_URL", "http://127.0.0.1:8545")
 # Hardhat / Anvil development account #0 - only ever valid on a local dev chain.
