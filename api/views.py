@@ -28,7 +28,7 @@ from accounts.wallet import (
 )
 from coordination import get_coordinator
 from coordination.base import CoordinationError
-from coordination.eth import CONTRACT_NAMES, get_chain
+from coordination.eth import CONTRACT_NAMES, ChainTxError, ChainUnavailable, get_chain
 from coordination.models import ChainTransaction
 from core.models import OperationMetric, SystemConfig
 from core.services import set_blockchain_mode, update_settings
@@ -413,14 +413,16 @@ def system(request):
     if request.method == "PATCH":
         if not request.user.is_staff:
             return _error("Only administrators can change the system configuration.", 403)
-        data = request.data
+        serializer = s.SystemSerializer(SystemConfig.get(), data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        data = serializer.validated_data
         try:
             if "blockchain_enabled" in data:
-                set_blockchain_mode(str(data["blockchain_enabled"]).lower() in ("1", "true", "yes", "on"))
-            update_settings(data.get("chunk_size"), data.get("replication_factor"),
-                            None if "auto_repair" not in data else str(data["auto_repair"]).lower() in ("1", "true"))
-        except Exception as exc:
+                set_blockchain_mode(data["blockchain_enabled"])
+        except (ChainUnavailable, ChainTxError, CoordinationError, OSError) as exc:
             return _error(exc, 503)
+        update_settings(data.get("chunk_size"), data.get("replication_factor"), data.get("auto_repair"))
     return Response(s.SystemSerializer(SystemConfig.get()).data)
 
 
