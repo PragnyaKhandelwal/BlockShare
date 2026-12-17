@@ -142,7 +142,8 @@ export default function Admin() {
           <b>Repair replicas</b> re-uploads chunks whose replica count dropped below the target
           (e.g. after a node failure). <b>Sync chain state</b> re-anchors files and grants that
           changed while the chain was off. <b>Garbage collect</b> drops chunks no live version
-          references anymore.
+          references anymore; freshly written ones are kept for a grace period, as their
+          upload may still be in progress.
         </p>
       </Card>
 

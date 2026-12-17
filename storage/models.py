@@ -74,6 +74,11 @@ class ChunkLocation(models.Model):
     node = models.ForeignKey(StorageNode, on_delete=models.CASCADE, related_name="replicas")
     size = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Starts at creation time and is refreshed whenever an upload reuses the
+    # replica (deduplication). Garbage collection only deletes unreferenced
+    # locations older than GC_GRACE_S, so a replica of an upload that is still
+    # in flight never looks like an orphan that has outlived the grace period.
+    last_referenced_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = [("sha256", "node")]
