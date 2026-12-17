@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from files.models import Share, StoredFile
+from files.models import Share, StoredFile, current_size_subquery, with_current_size
 
 from .base import PERM_NONE, PERM_OWNER, Coordinator, CoordinationError, timed
 
@@ -78,11 +78,15 @@ class ConventionalCoordinator(Coordinator):
 
     @timed("list_owned")
     def owned_files(self, user):
-        return list(StoredFile.objects.filter(owner=user, deleted=False))
+        return list(with_current_size(StoredFile.objects.filter(owner=user, deleted=False)))
 
     @timed("list_shared")
     def shared_files(self, user):
-        shares = _active_shares(Share.objects.filter(user=user, file__deleted=False)).select_related("file", "file__owner")
+        shares = (_active_shares(Share.objects.filter(user=user, file__deleted=False))
+                  .select_related("file", "file__owner")
+                  .annotate(file_current_size=current_size_subquery("file_id", "file__latest_version")))
+        for s in shares:
+            s.file.current_size = s.file_current_size
         return [(s.file, s.permission) for s in shares]
 
     def file_state(self, file):
