@@ -139,6 +139,10 @@ class SystemSerializer(serializers.ModelSerializer):
                   "contracts_deployed_at", "mode_changed_at"]
         read_only_fields = ["chain_id", "node_registry_address", "file_registry_address", "file_sharing_address",
                             "contracts_deployed_at", "mode_changed_at"]
+        extra_kwargs = {
+            "chunk_size": {"min_value": 64 * 1024, "max_value": 16 * 1024 * 1024},
+            "replication_factor": {"min_value": 1, "max_value": 5},
+        }
 
 
 class ChainTxSerializer(serializers.ModelSerializer):
