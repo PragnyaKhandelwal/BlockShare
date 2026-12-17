@@ -44,8 +44,22 @@ class StoredFile(models.Model):
 
     @property
     def size(self) -> int:
+        if hasattr(self, "current_size"):  # bulk-loaded by with_current_size()
+            return self.current_size or 0
         cur = self.current
         return cur.size if cur else 0
+
+
+def current_size_subquery(file_ref="pk", latest_ref="latest_version"):
+    """SQL for "size of this file's current version", to run inside a file-list query."""
+    return models.Subquery(
+        FileVersion.objects.filter(file=models.OuterRef(file_ref), number=models.OuterRef(latest_ref))
+        .order_by().values("size")[:1])
+
+
+def with_current_size(files):
+    """Load each file's owner and current size in the same query as the files (issue #47)."""
+    return files.select_related("owner").annotate(current_size=current_size_subquery())
 
 
 class FileVersion(models.Model):
