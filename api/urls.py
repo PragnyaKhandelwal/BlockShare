@@ -1,5 +1,4 @@
 from django.urls import include, path
-from rest_framework.authtoken.views import obtain_auth_token
 from rest_framework.routers import DefaultRouter
 
 from . import views
@@ -10,7 +9,7 @@ router.register("nodes", views.NodeViewSet, basename="node")
 router.register("transfers", views.TransferViewSet, basename="transfer")
 
 urlpatterns = [
-    path("auth/token/", obtain_auth_token, name="api-token"),
+    path("auth/token/", views.ObtainToken.as_view(), name="api-token"),
     path("auth/register/", views.register, name="api-register"),
     path("auth/me/", views.me, name="api-me"),
     path("auth/metamask/nonce/", views.metamask_nonce, name="api-metamask-nonce"),

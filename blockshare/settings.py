@@ -111,6 +111,18 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_TEMP_DIR = None
 BLOCKSHARE_MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "100"))
 
+# Rate limits, as "<count>/<s|min|hour|day>". They are counted in Django's cache; the
+# default cache is per process, so several web workers need a shared one to count together.
+RATE_LIMIT_ENABLED = env_bool("RATE_LIMIT_ENABLED", True)
+# Only turn this on behind a proxy that sets X-Forwarded-For (see core/ratelimit.py).
+TRUST_X_FORWARDED_FOR = env_bool("TRUST_X_FORWARDED_FOR", False)
+RATE_LIMIT_LOGIN = os.environ.get("RATE_LIMIT_LOGIN", "5/min")  # failed logins per IP + username
+RATE_LIMIT_LOGIN_IP = os.environ.get("RATE_LIMIT_LOGIN_IP", "20/min")  # failed logins per IP
+RATE_LIMIT_WEB_REGISTER = os.environ.get("RATE_LIMIT_WEB_REGISTER", "10/hour")
+RATE_LIMIT_METAMASK = os.environ.get("RATE_LIMIT_METAMASK", "20/min")  # web and API, per endpoint
+
+TEST_RUNNER = "tests.runner.BlockShareTestRunner"
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
@@ -120,6 +132,12 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",
     "PAGE_SIZE": 50,
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": os.environ.get("RATE_LIMIT_AUTH", "5/min"),
+        "register": os.environ.get("RATE_LIMIT_REGISTER", "3/hour"),
+        "metamask_nonce": RATE_LIMIT_METAMASK,
+        "metamask_verify": RATE_LIMIT_METAMASK,
+    },
 }
 
 SPECTACULAR_SETTINGS = {

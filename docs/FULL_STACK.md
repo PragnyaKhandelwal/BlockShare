@@ -109,6 +109,24 @@ environment variables (local Vite/Next dev servers are allowed in `DEBUG`), and
 MetaMask sign-in happens over the token endpoints above instead of the session,
 since the SPA keeps its credentials in the `Authorization` header rather than cookies.
 
+### Rate limits
+
+Sign-in and registration are limited per client IP. Over the limit, the answer is HTTP 429 with a `Retry-After` header.
+
+| Setting | Default | Applies to |
+|---|---|---|
+| `RATE_LIMIT_ENABLED` | `true` | turns every limit below on or off |
+| `RATE_LIMIT_AUTH` | `5/min` | `POST /api/auth/token/` |
+| `RATE_LIMIT_REGISTER` | `3/hour` | `POST /api/auth/register/` |
+| `RATE_LIMIT_LOGIN` | `5/min` | failed `/login/` attempts per IP + username |
+| `RATE_LIMIT_LOGIN_IP` | `20/min` | failed `/login/` attempts per IP, over all usernames |
+| `RATE_LIMIT_WEB_REGISTER` | `10/hour` | `/register/` form submissions |
+| `RATE_LIMIT_METAMASK` | `20/min` | MetaMask nonce and verify, web and API, counted per endpoint |
+| `TRUST_X_FORWARDED_FOR` | `false` | take the client IP from `X-Forwarded-For` |
+
+* **Behind a proxy (Render included), set `TRUST_X_FORWARDED_FOR=true`.** Otherwise all visitors share the proxy's IP, and its limits. Only the rightmost entry is used, the one added by the proxy that connects to Django, because clients can forge the others. With several proxies in a row that entry may be another proxy, so check that it is the visitor's address. Leave the setting off when clients can reach Django directly.
+* **Counters live in Django's cache**, which is per process by default. With `WEB_WORKERS` above 1, each worker counts separately unless you configure a shared cache.
+
 ## 5. Engineering practices
 
 * **Service layer** — UI and API call the same functions (`files/services.py`), so behaviour is identical.

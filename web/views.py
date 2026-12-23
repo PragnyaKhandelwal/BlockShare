@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model, login
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError
 from django.db.models import Avg, Count, Sum
@@ -33,6 +34,7 @@ from coordination.base import CoordinationError
 from coordination.eth import CONTRACT_NAMES, artifact, get_chain
 from coordination.merkle import merkle_proof
 from coordination.models import ChainTransaction
+from core import ratelimit
 from core.models import OperationMetric, SystemConfig
 from core.services import set_blockchain_mode, update_settings
 from files import services
@@ -62,9 +64,45 @@ def _is_ajax(request):
 
 # ---------------------------------------------------------------- auth
 
+class RateLimitedLoginView(auth_views.LoginView):
+    """Only failed attempts count: per IP + username, and per IP so rotating usernames doesn't help."""
+
+    def _idents(self):
+        ip = ratelimit.client_ip(self.request)
+        return (ip, ratelimit.normalize_username(self.request.POST.get("username", ""))), (ip,)
+
+    def post(self, request, *args, **kwargs):
+        by_user, by_ip = self._idents()
+        wait = max(ratelimit.login_by_user.retry_after(*by_user), ratelimit.login_by_ip.retry_after(*by_ip))
+        if wait:
+            context = self.get_context_data(
+                form=self.get_form_class()(request), rate_limit_message=ratelimit.too_many_attempts(wait))
+            return self.render_to_response(context, status=429, headers={"Retry-After": str(wait)})
+        return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        by_user, by_ip = self._idents()
+        ratelimit.login_by_user.hit(*by_user)
+        ratelimit.login_by_ip.hit(*by_ip)
+        return super().form_invalid(form)
+
+    def form_valid(self, form):
+        # The per-IP counter stays: otherwise signing in to one's own account would reset it.
+        ratelimit.login_by_user.clear(*self._idents()[0])
+        return super().form_valid(form)
+
+
 def register(request):
     if request.user.is_authenticated:
         return redirect("dashboard")
+    if request.method == "POST":
+        wait = ratelimit.web_register.hit(ratelimit.client_ip(request))
+        if wait:
+            form = RegisterForm(initial={k: request.POST.get(k, "") for k in ("username", "email")})
+            response = render(request, "registration/register.html", {
+                "form": form, "rate_limit_message": ratelimit.too_many_attempts(wait)}, status=429)
+            response["Retry-After"] = str(wait)
+            return response
     form = RegisterForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         user = form.save()
@@ -80,6 +118,7 @@ NONCE_TTL_SECONDS = 300
 
 
 @require_GET
+@ratelimit.limit_metamask("nonce")
 def metamask_nonce(request):
     raw_address = request.GET.get("address", "").strip()
     mode = request.GET.get("mode", "login")
@@ -107,6 +146,7 @@ def metamask_nonce(request):
 
 
 @require_POST
+@ratelimit.limit_metamask("verify")
 def metamask_verify(request):
     try:
         payload = json.loads(request.body.decode("utf-8"))
