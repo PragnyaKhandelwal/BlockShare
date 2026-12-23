@@ -20,7 +20,7 @@ from files.models import Share, StoredFile
 from storage.models import StorageNode
 
 from .base import PERM_NONE, PERM_OWNER, PERM_READ, PERM_WRITE, Coordinator, CoordinationError, timed
-from .eth import ChainTxError, ChainUnavailable, get_chain, to_bytes32
+from .eth import ChainTxError, ChainUnavailable, OperatorFundsError, get_chain, to_bytes32
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +121,11 @@ def mark_all_dirty():
 
 def _wallet(chain, user):
     acct = account_for(user)
-    chain.fund(acct.address)
+    try:
+        chain.fund(acct.address)
+    except OperatorFundsError as exc:
+        # A deployment problem, not a contract rejection: surface the message as-is.
+        raise CoordinationError(str(exc)) from exc
     return acct
 
 

@@ -5,6 +5,7 @@ import json
 import re
 import threading
 import time
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,6 +24,19 @@ class ChainUnavailable(Exception):
 
 class ChainTxError(Exception):
     """A transaction was rejected (reverted) by a smart contract."""
+
+
+class OperatorFundsError(ChainTxError):
+    """The operator account cannot afford to fund a user wallet; nothing was sent."""
+
+
+FUND_GAS_LIMIT = 21000  # a plain ETH transfer
+
+
+def _fmt_eth(wei: int) -> str:
+    """Exact ETH amount without trailing zeros or exponent notation: 50000000000000000 -> '0.05'."""
+    text = f"{Web3.from_wei(wei, 'ether'):f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 @lru_cache(maxsize=None)
@@ -149,16 +163,26 @@ class ChainClient:
             raise ChainTxError(f"{contract}.{function} reverted")
         return receipt
 
-    def fund(self, address: str, min_eth: float = 0.2) -> bool:
-        """Top up a user wallet from the operator account so it can pay gas."""
-        if self.balance_eth(address) >= min_eth:
+    def fund(self, address: str, min_eth: Decimal | None = None) -> bool:
+        """Top up a user wallet from the operator account so it can pay gas.
+
+        Does nothing while the wallet holds at least `min_eth` (default WALLET_MIN_ETH).
+        Raises OperatorFundsError, without broadcasting anything, if the operator cannot
+        cover WALLET_FUNDING_ETH plus the transfer's gas.
+        """
+        threshold = settings.WALLET_MIN_ETH if min_eth is None else min_eth
+        address = Web3.to_checksum_address(address)
+        if self.w3.eth.get_balance(address) >= Web3.to_wei(threshold, "ether"):
             return False
-        tx = {
-            "to": Web3.to_checksum_address(address),
-            "value": Web3.to_wei(settings.WALLET_FUNDING_ETH, "ether"),
-            "gas": 21000,
-            "gasPrice": self.w3.eth.gas_price,
-        }
+        value = Web3.to_wei(settings.WALLET_FUNDING_ETH, "ether")
+        tx = {"to": address, "value": value, "gas": FUND_GAS_LIMIT, "gasPrice": self.w3.eth.gas_price}
+        available = self.w3.eth.get_balance(self.operator.address)
+        if available < value + tx["gas"] * tx["gasPrice"]:
+            raise OperatorFundsError(
+                f"Operator wallet has {_fmt_eth(available)} ETH, cannot fund {_fmt_eth(value)} ETH "
+                f"(plus up to {_fmt_eth(tx['gas'] * tx['gasPrice'])} ETH gas) — lower WALLET_FUNDING_ETH "
+                f"or top up the operator {self.operator.address} from a faucet"
+            )
         receipt = self._send(self.operator, tx)
         return receipt.status == 1
 

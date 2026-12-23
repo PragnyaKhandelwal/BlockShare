@@ -1,8 +1,10 @@
 """Django settings for BlockShare. Everything deploy-specific comes from environment variables."""
 import os
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 VAR_DIR = Path(os.environ.get("BLOCKSHARE_VAR_DIR", BASE_DIR / "var"))
@@ -169,7 +171,29 @@ BLOCKCHAIN_OPERATOR_KEY = os.environ.get(
 BLOCKCHAIN_DEFAULT_ON = env_bool("BLOCKCHAIN_DEFAULT_ON", False)
 BLOCKCHAIN_EXPLORER_TX_URL = os.environ.get("BLOCKCHAIN_EXPLORER_TX_URL", "")
 WALLET_ENCRYPTION_KEY = os.environ.get("WALLET_ENCRYPTION_KEY", "")
-WALLET_FUNDING_ETH = float(os.environ.get("WALLET_FUNDING_ETH", "1"))
+
+
+def _eth_amount(environ, name, default: Decimal) -> Decimal:
+    raw = environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = Decimal(raw.strip())
+    except InvalidOperation:
+        raise ImproperlyConfigured(f"{name}={raw!r} is not a number of ETH (e.g. 0.01)") from None
+    if not value.is_finite() or value < 0:
+        raise ImproperlyConfigured(f"{name}={raw!r} must be a finite, non-negative amount of ETH")
+    return value
+
+
+def eth_amount_settings(environ=os.environ) -> tuple[Decimal, Decimal]:
+    """(WALLET_FUNDING_ETH, WALLET_MIN_ETH): how much ETH a user wallet is topped up with,
+    and the balance below which it is topped up (default: half the funding amount)."""
+    funding = _eth_amount(environ, "WALLET_FUNDING_ETH", Decimal("1"))
+    return funding, _eth_amount(environ, "WALLET_MIN_ETH", funding / 2)
+
+
+WALLET_FUNDING_ETH, WALLET_MIN_ETH = eth_amount_settings()
 
 LOGGING = {
     "version": 1,
