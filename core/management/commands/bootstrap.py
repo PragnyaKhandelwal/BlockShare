@@ -99,7 +99,7 @@ class Command(BaseCommand):
 
     def _setup_chain(self, config, wait):
         from coordination.blockchain import ensure_chain_ready
-        from coordination.eth import get_chain
+        from coordination.eth import OperatorFundsError, get_chain
 
         chain = get_chain()
         deadline = time.time() + wait
@@ -112,7 +112,11 @@ class Command(BaseCommand):
         report = ensure_chain_ready()
         self.stdout.write(f"blockchain ready on chain {get_chain().chain_id}: {report}")
         for user in get_user_model().objects.all():
-            chain.fund(ensure_wallet(user).eth_address)
+            try:
+                chain.fund(ensure_wallet(user).eth_address)
+            except OperatorFundsError as exc:
+                self.stdout.write(self.style.WARNING(f"could not fund wallets: {exc}"))
+                break  # the operator balance only shrinks: the remaining users would fail too
         if settings.BLOCKCHAIN_DEFAULT_ON and not SystemConfig.get().blockchain_enabled:
             from core.services import set_blockchain_mode
 

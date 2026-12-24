@@ -184,3 +184,21 @@ Then run BlockShare with `BLOCKCHAIN_RPC_URL=<sepolia rpc>`,
 `BLOCKCHAIN_OPERATOR_KEY=<funded key>` and
 `BLOCKCHAIN_EXPLORER_TX_URL=https://sepolia.etherscan.io/tx/` — the app deploys
 its own contract instance at bootstrap and links every transaction to Etherscan.
+
+The operator also pays for every user wallet's gas: whenever a wallet holds less
+than `WALLET_MIN_ETH`, it is topped up with `WALLET_FUNDING_ETH` from the operator.
+The defaults (1 ETH, minimum half of that) suit a local dev chain, where the
+operator is rich; a faucet-funded testnet operator usually is not, so lower them:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WALLET_FUNDING_ETH` | `1` | ETH sent to a user wallet per top-up |
+| `WALLET_MIN_ETH` | half of `WALLET_FUNDING_ETH` | a wallet below this balance is topped up |
+
+For example `WALLET_FUNDING_ETH=0.005 WALLET_MIN_ETH=0.002` covers a good number of
+BlockShare transactions per top-up on Sepolia. Both are decimal ETH amounts;
+an invalid or negative value stops BlockShare at startup. If the operator cannot
+cover a top-up plus its gas, nothing is broadcast and the operation fails with
+a message such as *"Operator wallet has 0.05 ETH, cannot fund 1 ETH … lower
+WALLET_FUNDING_ETH or top up the operator from a faucet"*; `bootstrap` prints it
+as a warning and carries on.
