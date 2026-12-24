@@ -19,7 +19,7 @@
       </a>
       <h1>Welcome back</h1>
       <p class="muted">Sign in to your BlockShare account to continue.</p>
-      {% if form.errors %}<ul class="messages"><li class="error">That username and password don't match.</li></ul>{% endif %}
+      {% if rate_limit_message %}<ul class="messages"><li class="error">{{ rate_limit_message }}</li></ul>{% elif form.errors %}<ul class="messages"><li class="error">That username and password don't match.</li></ul>{% endif %}
       <ul class="messages" id="mm-messages" style="display:none"><li class="error" id="mm-error-text"></li></ul>
       <form method="post" style="margin-top:20px">{% csrf_token %}
         <div class="field"><label for="id_username">Username</label><input type="text" name="username" id="id_username" autocomplete="username" placeholder="alice" autofocus required></div>

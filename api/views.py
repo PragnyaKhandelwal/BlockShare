@@ -14,6 +14,7 @@ from django.views.decorators.http import require_POST
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.authtoken.models import Token
+from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
@@ -31,6 +32,7 @@ from coordination.base import CoordinationError
 from coordination.eth import CONTRACT_NAMES, ChainTxError, ChainUnavailable, get_chain
 from coordination.models import ChainTransaction
 from core.models import OperationMetric, SystemConfig
+from core.ratelimit import ClientIPScopedRateThrottle, throttle_scope
 from core.services import set_blockchain_mode, update_settings
 from files import services
 from files.models import StoredFile, Transfer
@@ -48,7 +50,13 @@ def _error(exc, code=status.HTTP_400_BAD_REQUEST):
 
 # ---------------------------------------------------------------- auth
 
+class ObtainToken(ObtainAuthToken):
+    throttle_classes = [ClientIPScopedRateThrottle]
+    throttle_scope = "auth"
+
+
 @extend_schema(request=s.RegisterSerializer, responses=s.UserSerializer)
+@throttle_scope("register")
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def register(request):
@@ -92,6 +100,7 @@ def _pop_challenge(address, purpose):
 
 
 @extend_schema(responses={"address": str, "nonce": str, "message": str})
+@throttle_scope("metamask_nonce")
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def metamask_nonce(request):
@@ -117,6 +126,7 @@ def metamask_nonce(request):
 
 
 @extend_schema(request=s.MetaMaskSignatureSerializer)
+@throttle_scope("metamask_verify")
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def metamask_verify(request):
