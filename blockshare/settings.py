@@ -213,6 +213,12 @@ def eth_amount_settings(environ=os.environ) -> tuple[Decimal, Decimal]:
 
 WALLET_FUNDING_ETH, WALLET_MIN_ETH = eth_amount_settings()
 
+# Chain ID named in MetaMask sign-in messages (EIP-4361 requires one) until contracts
+# are deployed and SystemConfig records the real chain.
+SIWE_DEFAULT_CHAIN_ID = int(os.environ.get("SIWE_DEFAULT_CHAIN_ID", "1"))
+if SIWE_DEFAULT_CHAIN_ID < 1:
+    raise ImproperlyConfigured("SIWE_DEFAULT_CHAIN_ID must be a positive integer")
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
