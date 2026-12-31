@@ -1,7 +1,5 @@
 import json
 
-import time
-
 import requests
 from web3 import Web3
 from django.db import IntegrityError
@@ -25,6 +23,11 @@ from accounts.wallet import (
     build_metamask_challenge,
     ensure_wallet,
     find_or_create_metamask_user,
+    metamask_challenge_expired,
+    metamask_challenge_fields,
+    request_site,
+    siwe_chain_id,
+    spa_site,
     verify_metamask_signature,
 )
 from coordination import get_coordinator
@@ -77,26 +80,45 @@ def me(request):
 
 # ------------------------------------------------- MetaMask auth (token-based, used by the standalone SPA)
 
-METAMASK_NONCE_TTL_SECONDS = 300  # keep in sync with web/views.py NONCE_TTL_SECONDS
+def _challenge_fields(challenge):
+    return metamask_challenge_fields(
+        address=challenge.address, purpose=challenge.purpose, domain=challenge.domain, uri=challenge.uri,
+        chain_id=challenge.chain_id, nonce=challenge.nonce, issued_at=challenge.created_at,
+    )
 
 
-def _mint_challenge(address, purpose):
+def _request_domains(request):
+    """Domains a challenge presented by this request may name.
+
+    The API host counts even when an allowlisted Origin is present: behind a
+    same-origin proxy, browsers send Origin with the POST but not with the GET
+    that created the challenge.
+    """
+    spa = spa_site(request)
+    return [request_site(request)[0]] + ([spa[0]] if spa else [])
+
+
+def _mint_challenge(request, address, purpose):
     """Store a fresh nonce for the wallet - one row per (address, purpose), replaced on every request."""
     challenge = MetaMaskChallenge.objects.filter(address__iexact=address, purpose=purpose).first()
     if challenge is None:
         challenge = MetaMaskChallenge(address=address, purpose=purpose)
     challenge.nonce = generate_nonce()
+    challenge.domain, challenge.uri = spa_site(request) or request_site(request)
+    challenge.chain_id = siwe_chain_id()
     challenge.save()  # auto_now keeps created_at current, restarting the TTL
     return challenge
 
 
 def _pop_challenge(address, purpose):
-    """Return the stored challenge only if it is still fresh; it is single-use either way."""
+    """Return the stored message fields only if still fresh; the challenge is single-use either way."""
     challenge = MetaMaskChallenge.objects.filter(address__iexact=address, purpose=purpose).first()
-    fresh = challenge is not None and (time.time() - challenge.created_at.timestamp()) <= METAMASK_NONCE_TTL_SECONDS
-    if challenge is not None:
-        challenge.delete()
-    return challenge if fresh else None
+    if challenge is None:
+        return None
+    # Of several simultaneous requests only the one that deletes the row may use it.
+    deleted, _ = MetaMaskChallenge.objects.filter(pk=challenge.pk, nonce=challenge.nonce).delete()
+    fields = _challenge_fields(challenge)
+    return fields if deleted and not metamask_challenge_expired(fields) else None
 
 
 @extend_schema(responses={"address": str, "nonce": str, "message": str})
@@ -116,12 +138,11 @@ def metamask_nonce(request):
         return _error("Authentication required to link a wallet.", 401)
 
     address = Web3.to_checksum_address(raw_address)
-    challenge = _mint_challenge(address, purpose)
-    action = "Link wallet to" if purpose == MetaMaskChallenge.LINK else "Sign in to"
+    challenge = _mint_challenge(request, address, purpose)
     return Response({
         "address": address,
         "nonce": challenge.nonce,
-        "message": build_metamask_challenge(address, challenge.nonce, action=action),
+        "message": build_metamask_challenge(_challenge_fields(challenge)),
     })
 
 
@@ -138,7 +159,7 @@ def metamask_verify(request):
     challenge = _pop_challenge(address, MetaMaskChallenge.LOGIN)
     if challenge is None:
         return _error("Sign-in challenge expired or missing. Please try again.", 401)
-    if not verify_metamask_signature(address, ser.validated_data["signature"], challenge.nonce, action="Sign in to"):
+    if not verify_metamask_signature(challenge, ser.validated_data["signature"], _request_domains(request)):
         return _error("MetaMask signature verification failed.", 401)
 
     try:
@@ -178,7 +199,7 @@ def metamask_link(request):
         return _error("Wallet link challenge expired or missing. Please try again.", 401)
     if Profile.objects.filter(metamask_address__iexact=address).exclude(pk=profile.pk).exists():
         return _error("This MetaMask wallet is already linked to another account.", 409)
-    if not verify_metamask_signature(address, ser.validated_data["signature"], challenge.nonce, action="Link wallet to"):
+    if not verify_metamask_signature(challenge, ser.validated_data["signature"], _request_domains(request)):
         return _error("Invalid signature for wallet linking.", 401)
 
     try:

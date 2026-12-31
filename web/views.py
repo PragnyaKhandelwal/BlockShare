@@ -1,6 +1,5 @@
 import json
 import math
-import time
 
 from django.conf import settings
 from django.contrib import messages
@@ -12,6 +11,7 @@ from django.db import IntegrityError
 from django.db.models import Avg, Count, Sum
 from django.core.paginator import Paginator
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
+from django.utils import timezone
 from django.utils.http import content_disposition_header
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.cache import never_cache
@@ -26,6 +26,10 @@ from accounts.wallet import (
     build_metamask_challenge,
     ensure_wallet,
     find_or_create_metamask_user,
+    metamask_challenge_expired,
+    metamask_challenge_fields,
+    request_site,
+    siwe_chain_id,
     user_for_metamask_address,
     verify_metamask_signature,
 )
@@ -114,9 +118,6 @@ def register(request):
 
 
 
-NONCE_TTL_SECONDS = 300
-
-
 @require_GET
 @ratelimit.limit_metamask("nonce")
 def metamask_nonce(request):
@@ -129,20 +130,17 @@ def metamask_nonce(request):
         return JsonResponse({"error": "Invalid Ethereum address."}, status=400)
 
     address = Web3.to_checksum_address(raw_address)
-    nonce = generate_nonce()
-    now = int(time.time())
+    if mode == "link" and not request.user.is_authenticated:
+        return JsonResponse({"error": "Authentication required to link a wallet."}, status=401)
 
-    if mode == "link":
-        if not request.user.is_authenticated:
-            return JsonResponse({"error": "Authentication required to link a wallet."}, status=401)
-        request.session[f"mm_link_nonce:{address.lower()}"] = {"nonce": nonce, "ts": now}
-        action = "Link wallet to"
-    else:
-        request.session[f"mm_login_nonce:{address.lower()}"] = {"nonce": nonce, "ts": now}
-        action = "Sign in to"
-
-    message = build_metamask_challenge(address, nonce, action=action)
-    return JsonResponse({"address": address, "nonce": nonce, "message": message})
+    domain, uri = request_site(request)
+    challenge = metamask_challenge_fields(
+        address=address, purpose=mode, domain=domain, uri=uri, chain_id=siwe_chain_id(),
+        nonce=generate_nonce(), issued_at=timezone.now(),
+    )
+    message = build_metamask_challenge(challenge)
+    request.session[f"mm_{mode}_nonce:{address.lower()}"] = challenge
+    return JsonResponse({"address": address, "nonce": challenge["nonce"], "message": message})
 
 
 @require_POST
@@ -163,10 +161,10 @@ def metamask_verify(request):
     session_key = f"mm_login_nonce:{address.lower()}"
     challenge = request.session.pop(session_key, None)
 
-    if not challenge or (int(time.time()) - challenge.get("ts", 0)) > NONCE_TTL_SECONDS:
+    if metamask_challenge_expired(challenge):
         return JsonResponse({"error": "Sign-in challenge expired or missing. Please try again."}, status=401)
 
-    if not verify_metamask_signature(address, signature, challenge["nonce"], action="Sign in to"):
+    if not verify_metamask_signature(challenge, signature, [request_site(request)[0]]):
         return JsonResponse({"error": "MetaMask signature verification failed."}, status=401)
 
     try:
@@ -221,13 +219,13 @@ def metamask_link(request):
     session_key = f"mm_link_nonce:{address.lower()}"
     challenge = request.session.pop(session_key, None)
 
-    if not challenge or (int(time.time()) - challenge.get("ts", 0)) > NONCE_TTL_SECONDS:
+    if metamask_challenge_expired(challenge):
         return JsonResponse({"error": "Wallet link challenge expired or missing. Please try again."}, status=401)
 
     if Profile.objects.filter(metamask_address__iexact=address).exclude(pk=profile.pk).exists():
         return JsonResponse({"error": "This MetaMask wallet is already linked to another account."}, status=409)
 
-    if not verify_metamask_signature(address, signature, challenge["nonce"], action="Link wallet to"):
+    if not verify_metamask_signature(challenge, signature, [request_site(request)[0]]):
         return JsonResponse({"error": "Invalid signature for wallet linking."}, status=401)
 
     try:

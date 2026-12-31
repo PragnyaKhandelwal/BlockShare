@@ -109,6 +109,18 @@ environment variables (local Vite/Next dev servers are allowed in `DEBUG`), and
 MetaMask sign-in happens over the token endpoints above instead of the session,
 since the SPA keeps its credentials in the `Authorization` header rather than cookies.
 
+### MetaMask sign-in messages
+
+Signing in and linking a wallet, on the web and over the API, use the
+[EIP-4361](https://eips.ethereum.org/EIPS/eip-4361) (Sign-In with Ethereum) format, so
+MetaMask can warn the user when the site asking for the signature is not the one named
+in the message. Challenges are single-use, expire after 5 minutes, and are rebuilt from
+stored values when the signature is checked (session on the web, database for the API).
+
+* **Domain and URI** are the request's host, checked against `ALLOWED_HOSTS`. The default `*` accepts any host, so **list your real hostnames in production**.
+* **For the API**, the `Origin` of a frontend on the CORS allowlist is used instead, because that is the page MetaMask sees. Any other origin is ignored. A `CORS_ALLOWED_ORIGIN_REGEXES` pattern must match the whole origin to count here.
+* **Chain ID** is the deployed chain's, or `SIWE_DEFAULT_CHAIN_ID` (default `1`) while no contracts are deployed.
+
 ### Rate limits
 
 Sign-in and registration are limited per client IP. Over the limit, the answer is HTTP 429 with a `Retry-After` header.

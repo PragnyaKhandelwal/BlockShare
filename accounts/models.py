@@ -47,6 +47,10 @@ class MetaMaskChallenge(models.Model):
     address = models.CharField(max_length=42, db_index=True)
     purpose = models.CharField(max_length=8, choices=[(LOGIN, "Sign in"), (LINK, "Link wallet")])
     nonce = models.CharField(max_length=64, default=generate_nonce)
+    # With the fields above and created_at (Issued At), all that is needed to rebuild the message.
+    domain = models.CharField(max_length=255, default="")
+    uri = models.CharField(max_length=300, default="")
+    chain_id = models.PositiveBigIntegerField(null=True)
     created_at = models.DateTimeField(auto_now=True)
 
     class Meta:
