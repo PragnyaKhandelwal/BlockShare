@@ -1,6 +1,7 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 
+const NONE = 0;
 const READ = 1;
 const WRITE = 2;
 const OWNER = 3;
@@ -82,6 +83,36 @@ describe("NodeRegistry", function () {
 
     await expect(nodes.connect(alice).registerNode("evil", "1.2.3.4:1")).to.be.revertedWith(
       "NodeRegistry: caller is not admin"
+    );
+  });
+
+  it("reverts when registerNode is called with an empty id", async function () {
+    const { nodes } = await deployAll();
+    await expect(nodes.registerNode("", "10.0.0.11:9000")).to.be.revertedWith(
+      "NodeRegistry: empty node id"
+    );
+  });
+
+  it("updates endpoint, re-activates, and emits NodeUpdated when re-registering an existing id", async function () {
+    const { nodes } = await deployAll();
+    await nodes.registerNode("node-a", "10.0.0.11:9000");
+    await nodes.setNodeActive("node-a", false);
+    expect((await nodes.getNode(0)).active).to.equal(false);
+
+    await expect(nodes.registerNode("node-a", "10.0.0.21:9000"))
+      .to.emit(nodes, "NodeUpdated")
+      .withArgs(0, "node-a", "10.0.0.21:9000", true);
+
+    expect(await nodes.nodeCount()).to.equal(1);
+    const updated = await nodes.getNode(0);
+    expect(updated.endpoint).to.equal("10.0.0.21:9000");
+    expect(updated.active).to.equal(true);
+  });
+
+  it("reverts when setNodeActive is called with an unknown id", async function () {
+    const { nodes } = await deployAll();
+    await expect(nodes.setNodeActive("unknown-node", false)).to.be.revertedWith(
+      "NodeRegistry: unknown node"
     );
   });
 });
@@ -190,6 +221,37 @@ describe("FileRegistry", function () {
       "FileRegistry: unknown file"
     );
   });
+
+  it("reverts when registerFile is called with a zero file id or zero Merkle root", async function () {
+    const { registry, alice } = await deployAll();
+    await expect(
+      registry.connect(alice).registerFile(ethers.ZeroHash, "a.txt", tree.root, MANIFEST, 10, 1)
+    ).to.be.revertedWith("FileRegistry: empty file id");
+    await expect(
+      registry.connect(alice).registerFile(F001, "a.txt", ethers.ZeroHash, MANIFEST, 10, 1)
+    ).to.be.revertedWith("FileRegistry: empty merkle root");
+  });
+
+  it("reverts when getVersion is called with version 0 or above the latest", async function () {
+    const { registry, alice } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "a.txt", tree.root, MANIFEST, 1000, 5);
+    await expect(registry.getVersion(F001, 0)).to.be.revertedWith("FileRegistry: unknown version");
+    await expect(registry.getVersion(F001, 2)).to.be.revertedWith("FileRegistry: unknown version");
+  });
+
+  it("returns false from verifyChunk for a tampered proof or a wrong leaf", async function () {
+    const { registry, alice } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+
+    const validProof = proof(tree.levels, 2);
+    const wrongLeaf = sha256(ethers.toUtf8Bytes("wrong-chunk"));
+    expect(await registry.verifyChunk(F001, 1, wrongLeaf, validProof)).to.equal(false);
+
+    const tamperedProof = validProof.slice();
+    tamperedProof[0] = sha256(ethers.toUtf8Bytes("tampered-sibling"));
+    expect(await registry.verifyChunk(F001, 1, chunks[2], tamperedProof)).to.equal(false);
+    expect(await registry.verifyChunk(F001, 1, chunks[2], validProof.slice(1))).to.equal(false);
+  });
 });
 
 describe("FileSharing", function () {
@@ -292,5 +354,61 @@ describe("FileSharing", function () {
     const [users2, perms2] = await sharing.getGrantees(F001);
     expect(users2).to.deep.equal([bob.address]);
     expect(perms2.map(Number)).to.deep.equal([READ]);
+  });
+
+  it("reverts when shareFile targets zero address, owner, or invalid permissions", async function () {
+    const { registry, sharing, alice, bob } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+
+    await expect(sharing.connect(alice).shareFile(F001, ethers.ZeroAddress, READ, 0)).to.be.revertedWith(
+      "FileSharing: grantee is the zero address"
+    );
+    await expect(sharing.connect(alice).shareFile(F001, alice.address, READ, 0)).to.be.revertedWith(
+      "FileSharing: owner already has full access"
+    );
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, NONE, 0)).to.be.revertedWith(
+      "FileSharing: invalid permission"
+    );
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, OWNER, 0)).to.be.revertedWith(
+      "FileSharing: invalid permission"
+    );
+  });
+
+  it("reverts when updatePermission or revokeAccess is called without an existing grant", async function () {
+    const { registry, sharing, alice, bob } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+
+    await expect(sharing.connect(alice).updatePermission(F001, bob.address, WRITE)).to.be.revertedWith(
+      "FileSharing: no existing grant"
+    );
+    await expect(sharing.connect(alice).revokeAccess(F001, bob.address)).to.be.revertedWith(
+      "FileSharing: no existing grant"
+    );
+
+    await sharing.connect(alice).shareFile(F001, bob.address, READ, 0);
+    await sharing.connect(alice).revokeAccess(F001, bob.address);
+
+    await expect(sharing.connect(alice).updatePermission(F001, bob.address, WRITE)).to.be.revertedWith(
+      "FileSharing: no existing grant"
+    );
+    await expect(sharing.connect(alice).revokeAccess(F001, bob.address)).to.be.revertedWith(
+      "FileSharing: no existing grant"
+    );
+  });
+
+  it("omits revoked users from getGrantees and getFilesSharedWith", async function () {
+    const { registry, sharing, alice, bob, charlie } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+
+    await sharing.connect(alice).shareFile(F001, bob.address, READ, 0);
+    await sharing.connect(alice).shareFile(F001, charlie.address, WRITE, 0);
+    await sharing.connect(alice).revokeAccess(F001, bob.address);
+
+    const [users, perms, expiries] = await sharing.getGrantees(F001);
+    expect(users).to.deep.equal([charlie.address]);
+    expect(perms.map(Number)).to.deep.equal([WRITE]);
+    expect(expiries.map(Number)).to.deep.equal([0]);
+    expect(await sharing.getFilesSharedWith(bob.address)).to.deep.equal([]);
+    expect(await sharing.getFilesSharedWith(charlie.address)).to.deep.equal([F001]);
   });
 });
