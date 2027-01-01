@@ -129,15 +129,35 @@ def cmd_get(args):
     print(f"\nMerkle root matches the blockchain ({computed[:16]}...). Wrote {len(out)} bytes to {args.output}")
 
 
+def chunk_leaves(data: bytes, size: int) -> list[str]:
+    """Return SHA-256 hex digests matching storage.controller.read_chunks."""
+    if size <= 0:
+        raise ValueError("chunk size must be a positive integer")
+    if not data:
+        return [hashlib.sha256(b"").hexdigest()]
+    return [hashlib.sha256(data[i:i + size]).hexdigest() for i in range(0, len(data), size)]
+
+
 def cmd_verify(args):
     _, c = connect(load_config(args))
     fid = b32(args.file_id)
     version = args.version or c["FileRegistry"].functions.getFile(fid).call()[2]
     data = Path(args.path).read_bytes()
-    size = args.chunk_size * 1024
-    leaves = [hashlib.sha256(data[i:i + size]).hexdigest() for i in range(0, max(len(data), 1), size)] or \
-        [hashlib.sha256(b"").hexdigest()]
-    root = merkle_root(leaves)
+    if args.chunk_size is not None:
+        if args.chunk_size <= 0:
+            raise SystemExit("--chunk-size must be a positive integer")
+        size = args.chunk_size * 1024
+        source = "--chunk-size"
+    else:
+        _, manifest_hash, *_ = c["FileRegistry"].functions.getVersion(fid, version).call()
+        nodes = [n[1] for n in c["NodeRegistry"].functions.getNodes().call() if n[2]]
+        manifest = json.loads(_fetch_blob(nodes, manifest_hash.hex()))
+        size = manifest.get("chunk_size")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise SystemExit("manifest is missing a valid chunk_size; pass --chunk-size in KB to override")
+        source = f"manifest {manifest_hash.hex()[:16]}..."
+    print(f"using chunk size {size} bytes (from {source})")
+    root = merkle_root(chunk_leaves(data, size))
     ok = c["FileRegistry"].functions.verifyRoot(fid, version, b32(root)).call()
     print(f"local root {root}\nFileRegistry.verifyRoot(v{version}) -> {ok}")
     print("VALID - identical to the registered version" if ok else "MODIFIED - does not match the registered version")
@@ -173,7 +193,8 @@ def main():
     s.add_argument("path")
     s.add_argument("file_id")
     s.add_argument("--version", type=int)
-    s.add_argument("--chunk-size", type=int, default=1024, help="chunk size in KB used at upload")
+    s.add_argument("--chunk-size", type=int, default=None,
+                   help="chunk size in KB (optional override; defaults to the manifest's chunk_size)")
     s.set_defaults(fn=cmd_verify)
     s = sub.add_parser("ping", help="BSP/1 ping a storage node")
     s.add_argument("endpoint")
