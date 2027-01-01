@@ -143,6 +143,8 @@ docker run -p 8000:8000 -e SECRET_KEY=... -e ADMIN_PASSWORD=... blockshare
 
 To use a public test network instead of the built-in chain, set `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_OPERATOR_KEY` and `BLOCKCHAIN_EXPLORER_TX_URL`. [`.env.example`](.env.example) lists every setting.
 
+For health monitoring, `/healthz` is a lightweight liveness probe that always returns `{"status": "ok"}`. `/readyz` checks the database, the monitor-recorded storage node count against the replication factor, and (when blockchain mode is enabled) the chain RPC with a short timeout; it returns HTTP 200 when all checks pass and 503 otherwise.
+
 ## File sharing activity
 
 On a file's details page, its current owner can open **Sharing activity** to see
